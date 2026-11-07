@@ -17,6 +17,7 @@ const toolSchema = z.object({
   line_items: z.array(lineItemSchema).min(1),
   doc_number: z.string().optional(),
   txn_date: z.string().optional(),
+  private_note: z.string().optional().describe("Internal invoice note, such as an integration correlation ID."),
 });
 
 const toolHandler = async ({ params }: any) => {

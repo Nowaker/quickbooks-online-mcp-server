@@ -12,6 +12,7 @@ export interface CreateInvoiceInput {
   }>;
   doc_number?: string;
   txn_date?: string; // YYYY-MM-DD
+  readonly private_note?: string;
 }
 
 // Primitive field type map (based on Quickbooks Invoice entity reference docs)
@@ -70,6 +71,7 @@ export async function createQuickbooksInvoice(data: CreateInvoiceInput): Promise
       })),
       DocNumber: data.doc_number,
       TxnDate: data.txn_date,
+      PrivateNote: data.private_note,
     };
 
     const normalizedPayload = normalizeInvoiceFields(invoicePayload);
