@@ -8,6 +8,7 @@ export interface CreateInvoiceInput {
     item_ref: string; // item id
     qty: number;
     unit_price: number;
+    readonly amount?: number;
     description?: string;
     readonly tax_code_ref?: string;
   }>;
@@ -65,7 +66,7 @@ export async function createQuickbooksInvoice(data: CreateInvoiceInput): Promise
         Id: `${idx + 1}`,
         LineNum: idx + 1,
         Description: l.description || undefined,
-        Amount: l.qty * l.unit_price,
+        Amount: l.amount ?? l.qty * l.unit_price,
         DetailType: "SalesItemLineDetail",
         SalesItemLineDetail: {
           ItemRef: { value: l.item_ref },

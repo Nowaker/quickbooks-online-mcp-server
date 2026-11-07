@@ -17,7 +17,7 @@ const { CreateInvoiceTool } = await import('../../../src/tools/create-invoice.to
 const { createQuickbooksInvoice } = await import('../../../src/handlers/create-quickbooks-invoice.handler');
 
 describe('create_invoice optional fields', () => {
-  beforeEach(() => createInvoice.mockClear());
+  beforeEach(() => { createInvoice.mockClear(); });
 
   it.each([
     { name: 'supplied', input: { private_note: 'saved-report:0e48b5a5-8bb4-45fe-b49b-e52b6bf76f83' }, expected: 'saved-report:0e48b5a5-8bb4-45fe-b49b-e52b6bf76f83' },
@@ -53,5 +53,27 @@ describe('create_invoice optional fields', () => {
     const sent = createInvoice.mock.calls[0]?.[0];
     const lines = z.array(z.object({ SalesItemLineDetail: z.object({ TaxCodeRef: z.object({ value: z.string() }).optional() }) })).parse(sent?.['Line']);
     expect({ dueDate: sent?.['DueDate'], salesTerm: sent?.['SalesTermRef'], taxCode: lines[0]?.SalesItemLineDetail.TaxCodeRef }).toEqual(expected);
+  });
+
+  it.each([
+    { name: 'reviewed fractional amount', line: { qty: 0.35, unit_price: 0.10, amount: 0.04 }, expected: 0.04 },
+    { name: 'explicit zero amount', line: { qty: 0.35, unit_price: 0.10, amount: 0 }, expected: 0 },
+    { name: 'omitted amount', line: { qty: 2, unit_price: 125 }, expected: 250 },
+  ])('preserves the $name in the actual QuickBooks line payload', async ({ line, expected }) => {
+    const params = CreateInvoiceTool.schema.parse({ customer_ref: 'fixture-customer',
+      line_items: [{ item_ref: 'fixture-item', ...line }] });
+
+    const result = await createQuickbooksInvoice(params);
+
+    expect(result.isError).toBe(false);
+    const lines = z.array(z.object({ Amount: z.number() })).parse(createInvoice.mock.calls[0]?.[0]['Line']);
+    expect(lines[0]?.Amount).toBe(expected);
+  });
+
+  it.each([-0.01, Infinity, -Infinity, NaN])('rejects invalid explicit line amount %s at the tool boundary', amount => {
+    const result = CreateInvoiceTool.schema.safeParse({ customer_ref: 'fixture-customer',
+      line_items: [{ item_ref: 'fixture-item', qty: 1, unit_price: 1, amount }] });
+
+    expect(result.success).toBe(false);
   });
 });

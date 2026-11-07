@@ -9,6 +9,7 @@ const lineItemSchema = z.object({
   item_ref: z.string().min(1),
   qty: z.number().positive(),
   unit_price: z.number().nonnegative(),
+  amount: z.number().finite().nonnegative().optional(),
   description: z.string().optional(),
   tax_code_ref: z.string().min(1).optional(),
 });
