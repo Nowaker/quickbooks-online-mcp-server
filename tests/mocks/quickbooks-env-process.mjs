@@ -1,25 +1,51 @@
 import OAuthClient from 'intuit-oauth';
 import http from 'node:http';
 import { pathToFileURL } from 'node:url';
+import { once } from 'node:events';
+import fs from 'node:fs';
 
 // Exercise the real client and filesystem without opening OAuth or making HTTP calls.
-http.createServer = () => { throw new Error('Interactive OAuth is forbidden in this test'); };
+http.createServer = handle => {
+  if (!process.env.TEST_COMPLETE_CONSENT) throw new Error('Interactive OAuth is forbidden in this test');
+  const server = { listen() {}, on() {}, close() {} };
+  queueMicrotask(() => handle({ method: 'GET', url: '/callback?code=mock-consent' }, { writeHead() {}, end() {} }));
+  return server;
+};
+OAuthClient.prototype.createToken = async () => ({
+  token: { access_token: 'consent-access', refresh_token: 'consent-refresh', realmId: 'consent-realm' },
+});
 let request;
+let oauthCalls = 0;
 OAuthClient.prototype.refreshUsingToken = async function (refreshToken) {
-  request = {
-    clientId: this.clientId,
-    clientSecret: this.clientSecret,
-    environment: this.environment,
-    redirectUri: this.redirectUri,
-    refreshToken,
-  };
-  return {
-    token: {
-      access_token: 'test-access-token',
-      expires_in: 3600,
-      refresh_token: process.env.TEST_ROTATED_TOKEN,
-    },
-  };
+  oauthCalls++;
+  const activePath = process.env.TEST_ACTIVE_REFRESH;
+  const active = activePath ? fs.openSync(activePath, 'wx') : undefined;
+  try {
+    if (process.env.TEST_FAIL_REFRESH) throw new Error('Mock OAuth refresh failed');
+    if (process.env.TEST_PAUSE_REFRESH) {
+      process.send({ status: 'refreshing' });
+      await once(process, 'message');
+    }
+    request = {
+      clientId: this.clientId,
+      clientSecret: this.clientSecret,
+      environment: this.environment,
+      redirectUri: this.redirectUri,
+      refreshToken,
+    };
+    return {
+      token: {
+        access_token: 'test-access-token',
+        expires_in: 3600,
+        refresh_token: process.env.TEST_ROTATED_TOKEN,
+      },
+    };
+  } finally {
+    if (active !== undefined) {
+      fs.closeSync(active);
+      fs.unlinkSync(activePath);
+    }
+  }
 };
 
 try {
@@ -30,10 +56,12 @@ try {
       if (process.env.TEST_RESELECT_ENV_FILE) {
         process.env.QUICKBOOKS_ENV_FILE = process.env.TEST_RESELECT_ENV_FILE;
       }
-      await quickbooksClient.authenticate();
+      const refresh = quickbooksClient.authenticate();
+      if (process.env.TEST_REPORT_REQUEST) process.send({ status: 'requesting' });
+      await refresh;
       process.send({ status: 'refreshed', request });
     } catch (error) {
-      process.send({ status: 'error', message: error instanceof Error ? error.message : String(error) });
+      process.send({ status: 'error', message: error instanceof Error ? error.message : String(error), oauthCalls });
     } finally {
       process.disconnect();
     }
