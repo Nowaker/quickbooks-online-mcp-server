@@ -66,6 +66,18 @@ QUICKBOOKS_REALM_ID=your_realm_id
 
 `.env` is gitignored so your real credentials stay local.
 
+For separate clients or machines, set `QUICKBOOKS_ENV_FILE` in the launching process to the absolute path of an existing credential file. That file uses the same variables shown above and can live outside the repository. The server loads it and saves OAuth tokens and rotated refresh tokens back to that same file, without touching the repository's `.env`:
+
+```bash
+QUICKBOOKS_ENV_FILE=/absolute/path/client.env node /absolute/path/mcp-quickbooks-online/dist/index.js
+```
+
+With an explicit file, its QuickBooks auth settings take precedence over inherited environment credentials. Missing auth settings are not borrowed from the parent environment: client ID and secret are required, while environment and redirect URI default to `sandbox` and `http://localhost:8000/callback`. Relative paths and unreadable files fail at startup. The file and its parent directory must be writable for token persistence.
+
+Before each refresh, explicit-file clients reload the saved refresh token and realm ID so sequential refreshes from processes sharing that client file use the latest rotation. Simultaneous refreshes across processes are not serialized. The chosen file path is captured at startup; changing the environment variable later does not redirect writes.
+
+When `QUICKBOOKS_ENV_FILE` is unset, the server keeps the existing behavior: it loads and updates `.env` at the installed module's root regardless of the working directory, and inherited environment variables retain precedence.
+
 ### Claude Code Integration
 
 Add to your Claude Code MCP configuration:
@@ -372,7 +384,7 @@ QUICKBOOKS_ENVIRONMENT=sandbox
 If you don't have tokens, the server can initiate an OAuth flow that:
 - Starts a temporary local server
 - Opens your browser for authentication
-- Saves tokens to your `.env` file
+- Saves tokens to the file selected by `QUICKBOOKS_ENV_FILE`, or the installed module's root `.env` when unset
 - Closes automatically when complete
 
 ---
