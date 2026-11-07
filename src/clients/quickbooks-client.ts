@@ -39,7 +39,6 @@ class QuickbooksClient {
   private accessTokenExpiry?: Date;
   private quickbooksInstance?: QuickBooks;
   private oauthClient: OAuthClient;
-  private isAuthenticating: boolean = false;
   private redirectUri: string;
 
   constructor(config: {
@@ -67,18 +66,12 @@ class QuickbooksClient {
   }
 
   private async startOAuthFlow(): Promise<void> {
-    if (this.isAuthenticating) {
-      return;
-    }
-
-    this.isAuthenticating = true;
     const port = 8000;
 
     return new Promise((resolve, reject) => {
+      let callbackClaimed = false;
       // Create temporary server for OAuth callback
       const server = http.createServer(async (req, res) => {
-        console.log(`[auth-server] ${req.method} ${req.url}`);
-
         // Respond to anything that isn't /callback so diagnostic probes (curl,
         // ngrok health checks, favicon requests, etc.) don't hang the server.
         if (!req.url?.startsWith('/callback')) {
@@ -86,6 +79,14 @@ class QuickbooksClient {
           res.end('Not Found. Waiting for QuickBooks OAuth callback at /callback');
           return;
         }
+
+        if (callbackClaimed) {
+          res.writeHead(409, { 'Content-Type': 'text/plain' });
+          res.end('This OAuth callback has already been handled');
+          return;
+        }
+        callbackClaimed = true;
+        server.close();
 
         {
           try {
@@ -117,14 +118,9 @@ class QuickbooksClient {
               </html>
             `);
             
-            // Close server after a short delay
-            setTimeout(() => {
-              server.close();
-              this.isAuthenticating = false;
-              resolve();
-            }, 1000);
+            resolve();
           } catch (error) {
-            console.error('Error during token creation:', error);
+            console.error('Error during token creation');
             res.writeHead(500, { 'Content-Type': 'text/html' });
             res.end(`
               <html>
@@ -143,15 +139,12 @@ class QuickbooksClient {
                 </body>
               </html>
             `);
-            this.isAuthenticating = false;
             reject(error);
           }
         }
       });
 
-      // Start server — bind to all interfaces (IPv4 + IPv6) so ngrok can reach it
-      // regardless of whether it resolves `localhost` to 127.0.0.1 or ::1
-      server.listen(port, '::', async () => {
+      server.listen(port, '127.0.0.1', async () => {
         const addr = server.address();
         console.log(`[auth-server] Listening on ${typeof addr === 'string' ? addr : `${addr?.address}:${addr?.port}`} (family: ${typeof addr === 'object' ? addr?.family : 'n/a'})`);
 
@@ -177,7 +170,6 @@ class QuickbooksClient {
       // Handle server errors
       server.on('error', (error) => {
         console.error('Server error:', error);
-        this.isAuthenticating = false;
         reject(error);
       });
     });

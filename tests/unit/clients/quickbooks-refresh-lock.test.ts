@@ -90,6 +90,20 @@ describe('QuickBooks refresh across processes', () => {
     expect(await refreshClient(successor.child)).toMatchObject({ status: 'refreshed', request: { refreshToken: 'client-a-refresh' } });
   });
 
+  it('closes failed consent and rejects a queued callback without writing after settlement', async () => {
+    const partial = 'QUICKBOOKS_CLIENT_ID=client-a\nQUICKBOOKS_CLIENT_SECRET=client-a-secret\n';
+    fs.writeFileSync(fixture.clientA, partial);
+    const failed = await startClient({ ...inherited, QUICKBOOKS_ENV_FILE: fixture.clientA,
+      TEST_COMPLETE_CONSENT: '1', TEST_CONSENT_FAILURE_THEN_LATE: '1' });
+    expect(failed.ready).toEqual({ status: 'ready' });
+
+    const result = await refreshClient(failed.child);
+
+    expect(result).toMatchObject({ status: 'error', oauthCalls: 0, consentTokenCalls: 1,
+      consentServerClosed: true, lateCallbackStatus: 409 });
+    expect(fs.readFileSync(fixture.clientA, 'utf8')).toBe(partial);
+  });
+
   it('times out a contending process without making an OAuth request', async () => {
     const owner = await startClient({ ...inherited, QUICKBOOKS_ENV_FILE: fixture.clientA, TEST_PAUSE_REFRESH: '1' });
     expect(owner.ready).toEqual({ status: 'ready' });
