@@ -1,19 +1,10 @@
-import dotenv from "dotenv";
 import QuickBooks from "node-quickbooks";
 import OAuthClient from "intuit-oauth";
 import http from 'http';
-import fs from 'fs';
-import path from 'path';
-import { fileURLToPath } from 'url';
 import open from 'open';
+import { QuickbooksEnv } from './quickbooks-env.js';
 
-const __dirname = path.dirname(fileURLToPath(import.meta.url));
-
-// Resolve .env relative to the installed module (../../.env from dist/clients/).
-// This matters when the MCP server is spawned by a host (e.g. Claude Code,
-// Cursor) whose working directory is not the project root — without this,
-// dotenv silently finds nothing and startup fails.
-dotenv.config({ path: path.join(__dirname, '..', '..', '.env') });
+const tokenStore = new QuickbooksEnv();
 
 // Register once at module level — registering inside startOAuthFlow() would
 // accumulate duplicate handlers on every OAuth call.
@@ -24,13 +15,13 @@ process.on('unhandledRejection', (reason) => {
   console.error('[auth-server] unhandledRejection:', reason);
 });
 
-const client_id = process.env.QUICKBOOKS_CLIENT_ID;
-const client_secret = process.env.QUICKBOOKS_CLIENT_SECRET;
-const refresh_token = process.env.QUICKBOOKS_REFRESH_TOKEN;
-const realm_id = process.env.QUICKBOOKS_REALM_ID;
-const environment = process.env.QUICKBOOKS_ENVIRONMENT || 'sandbox';
+const client_id = tokenStore.values.QUICKBOOKS_CLIENT_ID;
+const client_secret = tokenStore.values.QUICKBOOKS_CLIENT_SECRET;
+const refresh_token = tokenStore.values.QUICKBOOKS_REFRESH_TOKEN;
+const realm_id = tokenStore.values.QUICKBOOKS_REALM_ID;
+const environment = tokenStore.values.QUICKBOOKS_ENVIRONMENT || 'sandbox';
 // Fix for Issue #5: Use env var with underscore (QUICKBOOKS_REDIRECT_URI)
-const redirect_uri = process.env.QUICKBOOKS_REDIRECT_URI || 'http://localhost:8000/callback';
+const redirect_uri = tokenStore.values.QUICKBOOKS_REDIRECT_URI || 'http://localhost:8000/callback';
 
 // Only throw error if client_id or client_secret is missing
 if (!client_id || !client_secret || !redirect_uri) {
@@ -40,6 +31,7 @@ if (!client_id || !client_secret || !redirect_uri) {
 class QuickbooksClient {
   private readonly clientId: string;
   private readonly clientSecret: string;
+  private readonly tokenStore: QuickbooksEnv;
   private refreshToken?: string;
   private realmId?: string;
   private readonly environment: string;
@@ -57,9 +49,11 @@ class QuickbooksClient {
     realmId?: string;
     environment: string;
     redirectUri: string;
+    tokenStore: QuickbooksEnv;
   }) {
     this.clientId = config.clientId;
     this.clientSecret = config.clientSecret;
+    this.tokenStore = config.tokenStore;
     this.refreshToken = config.refreshToken;
     this.realmId = config.realmId;
     this.environment = config.environment;
@@ -101,7 +95,7 @@ class QuickbooksClient {
             // Save tokens
             this.refreshToken = tokens.refresh_token;
             this.realmId = tokens.realmId;
-            this.saveTokensToEnv();
+            this.tokenStore.saveTokens({ refreshToken: this.refreshToken, realmId: this.realmId });
             
             // Send success response
             res.writeHead(200, { 'Content-Type': 'text/html' });
@@ -189,42 +183,22 @@ class QuickbooksClient {
     });
   }
 
-  private saveTokensToEnv(): void {
-    const tokenPath = path.join(__dirname, '..', '..', '.env');
-    const envContent = fs.existsSync(tokenPath) ? fs.readFileSync(tokenPath, 'utf-8') : '';
-    const envLines = envContent.split('\n');
-
-    const updateEnvVar = (name: string, value: string) => {
-      const index = envLines.findIndex(line => line.startsWith(`${name}=`));
-      if (index !== -1) {
-        envLines[index] = `${name}=${value}`;
-      } else {
-        envLines.push(`${name}=${value}`);
-      }
-    };
-
-    if (this.refreshToken) updateEnvVar('QUICKBOOKS_REFRESH_TOKEN', this.refreshToken);
-    if (this.realmId) updateEnvVar('QUICKBOOKS_REALM_ID', this.realmId);
-
-    // Atomic write: write to a sibling temp file, then rename. On POSIX rename
-    // is atomic within the same filesystem, so a crash mid-write cannot leave
-    // .env half-written or empty.
-    const tmpPath = `${tokenPath}.tmp.${process.pid}`;
-    try {
-      fs.writeFileSync(tmpPath, envLines.join('\n'), { mode: 0o600 });
-      fs.renameSync(tmpPath, tokenPath);
-    } catch (err) {
-      try { fs.unlinkSync(tmpPath); } catch { /* best effort */ }
-      throw err;
-    }
-  }
-
   // Shared in-flight refresh promise so that concurrent callers all await the
   // same network request rather than racing to use (and rotate) the refresh
   // token simultaneously.
   private refreshInFlight?: Promise<{ access_token: string; expires_in: number }>;
 
   async refreshAccessToken() {
+    if (this.refreshInFlight) {
+      return this.refreshInFlight;
+    }
+
+    const storedTokens = this.tokenStore.reloadTokens();
+    if (storedTokens) {
+      this.refreshToken = storedTokens.refreshToken;
+      this.realmId = storedTokens.realmId;
+    }
+
     if (!this.refreshToken) {
       await this.startOAuthFlow();
 
@@ -232,10 +206,6 @@ class QuickbooksClient {
       if (!this.refreshToken) {
         throw new Error('Failed to obtain refresh token from OAuth flow');
       }
-    }
-
-    if (this.refreshInFlight) {
-      return this.refreshInFlight;
     }
 
     this.refreshInFlight = (async () => {
@@ -265,8 +235,8 @@ class QuickbooksClient {
         if (newRefreshToken && newRefreshToken !== this.refreshToken) {
           this.refreshToken = newRefreshToken;
           try {
-            this.saveTokensToEnv();
-            console.error('[qbo-client] Refresh token rotated and persisted to .env');
+            this.tokenStore.saveTokens({ refreshToken: this.refreshToken, realmId: this.realmId });
+            console.error('[qbo-client] Refresh token rotated and persisted to credential file');
           } catch (persistErr) {
             // Don't fail the whole refresh just because we couldn't write to
             // disk; the in-memory token is still valid for this process.
@@ -346,4 +316,5 @@ export const quickbooksClient = new QuickbooksClient({
   realmId: realm_id,
   environment: environment,
   redirectUri: redirect_uri,
+  tokenStore,
 });
