@@ -9,16 +9,20 @@ export interface CreateInvoiceInput {
     qty: number;
     unit_price: number;
     description?: string;
+    readonly tax_code_ref?: string;
   }>;
   doc_number?: string;
   txn_date?: string; // YYYY-MM-DD
   readonly private_note?: string;
+  readonly sales_term_ref?: string;
+  readonly due_date?: string;
 }
 
 // Primitive field type map (based on Quickbooks Invoice entity reference docs)
 const invoiceFieldTypeMap: Record<string, "string" | "number" | "boolean"> = {
   DocNumber: "string",
   TxnDate: "string",
+  DueDate: "string",
   PrivateNote: "string",
   GlobalTaxCalculation: "string",
   ApplyTaxAfterDiscount: "boolean",
@@ -67,11 +71,14 @@ export async function createQuickbooksInvoice(data: CreateInvoiceInput): Promise
           ItemRef: { value: l.item_ref },
           Qty: l.qty,
           UnitPrice: l.unit_price,
+          TaxCodeRef: l.tax_code_ref ? { value: l.tax_code_ref } : undefined,
         },
       })),
       DocNumber: data.doc_number,
       TxnDate: data.txn_date,
       PrivateNote: data.private_note,
+      SalesTermRef: data.sales_term_ref ? { value: data.sales_term_ref } : undefined,
+      DueDate: data.due_date,
     };
 
     const normalizedPayload = normalizeInvoiceFields(invoicePayload);

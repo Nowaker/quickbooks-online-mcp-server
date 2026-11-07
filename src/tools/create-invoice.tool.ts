@@ -10,6 +10,7 @@ const lineItemSchema = z.object({
   qty: z.number().positive(),
   unit_price: z.number().nonnegative(),
   description: z.string().optional(),
+  tax_code_ref: z.string().min(1).optional(),
 });
 
 const toolSchema = z.object({
@@ -18,6 +19,8 @@ const toolSchema = z.object({
   doc_number: z.string().optional(),
   txn_date: z.string().optional(),
   private_note: z.string().optional().describe("Internal invoice note, such as an integration correlation ID."),
+  sales_term_ref: z.string().min(1).optional(),
+  due_date: z.string().date().optional(),
 });
 
 const toolHandler = async ({ params }: any) => {
