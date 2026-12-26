@@ -8,10 +8,13 @@ const toolDescription = "Create an invoice in QuickBooks Online.";
 const lineItemSchema = z.object({
   item_ref: z.string().min(1),
   qty: z.number().positive(),
-  unit_price: z.number().nonnegative(),
-  amount: z.number().finite().nonnegative().optional(),
+  unit_price: z.number().finite().describe("Price per unit. Negative for a credit line, with a positive qty; the invoice total can't be negative."),
+  amount: z.number().finite().optional(),
   description: z.string().optional(),
   tax_code_ref: z.string().min(1).optional(),
+}).refine((line) => !line.amount || !line.unit_price || Math.sign(line.amount) === Math.sign(line.unit_price), {
+  message: "amount and unit_price must have the same sign",
+  path: ["amount"],
 });
 
 const toolSchema = z.object({

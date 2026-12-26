@@ -70,9 +70,33 @@ describe('create_invoice optional fields', () => {
     expect(lines[0]?.Amount).toBe(expected);
   });
 
-  it.each([-0.01, Infinity, -Infinity, NaN])('rejects invalid explicit line amount %s at the tool boundary', amount => {
+  it('sends a credit as a positive quantity at a negative price', async () => {
+    const params = CreateInvoiceTool.schema.parse({ customer_ref: 'fixture-customer', line_items: [
+      { item_ref: 'fixture-item', qty: 40, unit_price: 100 },
+      { item_ref: 'fixture-item', qty: 10.5, unit_price: -100, amount: -1050, description: 'Fixture credit' },
+    ] });
+
+    const result = await createQuickbooksInvoice(params);
+
+    expect(result.isError).toBe(false);
+    const lines = z.array(z.object({ Amount: z.number(), SalesItemLineDetail: z.object({ Qty: z.number(), UnitPrice: z.number() }) }))
+      .parse(createInvoice.mock.calls[0]?.[0]['Line']);
+    expect(lines).toEqual([
+      { Amount: 4000, SalesItemLineDetail: { Qty: 40, UnitPrice: 100 } },
+      { Amount: -1050, SalesItemLineDetail: { Qty: 10.5, UnitPrice: -100 } },
+    ]);
+  });
+
+  it.each([
+    { name: 'infinite amount', line: { amount: Infinity } },
+    { name: 'negative infinite amount', line: { amount: -Infinity } },
+    { name: 'amount that is not a number', line: { amount: NaN } },
+    { name: 'negative quantity', line: { qty: -1 } },
+    { name: 'charge on a negative price', line: { unit_price: -1, amount: 1 } },
+    { name: 'credit on a positive price', line: { unit_price: 1, amount: -1 } },
+  ])('rejects a line with a $name at the tool boundary', ({ line }) => {
     const result = CreateInvoiceTool.schema.safeParse({ customer_ref: 'fixture-customer',
-      line_items: [{ item_ref: 'fixture-item', qty: 1, unit_price: 1, amount }] });
+      line_items: [{ item_ref: 'fixture-item', qty: 1, unit_price: 1, ...line }] });
 
     expect(result.success).toBe(false);
   });
