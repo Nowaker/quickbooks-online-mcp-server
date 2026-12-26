@@ -63,7 +63,8 @@ export function credentialSandbox() {
     const child = fork(path.join(repoRoot, 'tests', 'mocks', 'quickbooks-env-process.mjs'), [
       path.join(root, 'dist', 'clients', 'quickbooks-client.js'),
     ], {
-      cwd: path.join(root, 'unrelated-cwd'), env, execArgv: [],
+      // The client runs flock, which only Linux keeps on the default path.
+      cwd: path.join(root, 'unrelated-cwd'), env: { PATH: process.env['PATH'], ...env }, execArgv: [],
       stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
     });
     children.add(child);
